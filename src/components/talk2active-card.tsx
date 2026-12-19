@@ -154,9 +154,11 @@ const SitePreview = () => (
   </Box>
 );
 
-export const Talk2ActiveCard: React.FC<{ variant?: "full" | "strip" }> = ({
-  variant = "full",
-}) => {
+export const Talk2ActiveCard: React.FC<{
+  variant?: "full" | "strip";
+  /** Full card in a narrow column: centered, no website preview, no top margin. */
+  stacked?: boolean;
+}> = ({ variant = "full", stacked = false }) => {
   const [hidden, setHidden] = useState(false);
   if (hidden) return null;
 
@@ -254,7 +256,10 @@ export const Talk2ActiveCard: React.FC<{ variant?: "full" | "strip" }> = ({
       sx={{
         position: "relative",
         overflow: "hidden",
-        mt: 2.5,
+        boxSizing: "border-box",
+        width: "100%",
+        mt: 0,
+        textAlign: stacked ? "center" : "left",
         p: { xs: 2, sm: 2.5 },
         borderRadius: "4px",
         bgcolor: tokens.surface,
@@ -278,13 +283,13 @@ export const Talk2ActiveCard: React.FC<{ variant?: "full" | "strip" }> = ({
       <Box
         sx={{
           display: "flex",
-          flexDirection: { xs: "column", md: "row" },
+          flexDirection: stacked ? "column" : { xs: "column", md: "row" },
           alignItems: { md: "center" },
           justifyContent: "space-between",
           gap: { xs: 2.5, md: 4 },
         }}
       >
-        <Box sx={{ minWidth: 0, maxWidth: 560 }}>
+        <Box sx={{ minWidth: 0, maxWidth: 560, mx: stacked ? "auto" : 0 }}>
           <Typography
             sx={{
               fontFamily: fonts.mono,
@@ -299,7 +304,11 @@ export const Talk2ActiveCard: React.FC<{ variant?: "full" | "strip" }> = ({
           <Typography
             variant="h6"
             component="h2"
-            sx={{ fontSize: { xs: "1.25rem", sm: "1.4rem" }, pr: 4 }}
+            sx={{
+              fontSize: { xs: "1.25rem", sm: "1.4rem" },
+              px: stacked ? 4 : 0,
+              pr: 4,
+            }}
           >
             Connect with us on{" "}
             <Box component="span" sx={{ color: T2A }}>
@@ -324,6 +333,7 @@ export const Talk2ActiveCard: React.FC<{ variant?: "full" | "strip" }> = ({
               display: "flex",
               flexWrap: "wrap",
               alignItems: "center",
+              justifyContent: stacked ? "center" : "flex-start",
               gap: 1.25,
               mt: 2.25,
             }}
@@ -367,7 +377,7 @@ export const Talk2ActiveCard: React.FC<{ variant?: "full" | "strip" }> = ({
           </Typography>
         </Box>
 
-        <SitePreview />
+        {!stacked && <SitePreview />}
       </Box>
     </Box>
   );

@@ -1,10 +1,10 @@
 /**
- * realtime.tsx: everything that talks to the network, in one file.
+ * socket-context.tsx: one socket.io connection to the /val5th namespace.
+ * No login: the server treats every connection as a guest.
  *
- *   Types              shapes shared by the server events and the UI
- *   SocketProvider     one socket.io connection to the /val5th namespace (JWT in the handshake)
- *   useSocket          emit(event, data) and on(event, handler) -> unsubscribe
- *   useLiveKitRoom     voice, who is speaking, mute, and chat/party-code data channel
+ *   SocketProvider   opens the connection
+ *   useSocket        emit(event, data) and on(event, handler) -> unsubscribe
+ *   useLiveKitRoom   voice, who is speaking, mute, and chat/party-code data channel
  */
 import type { Socket } from "socket.io-client";
 
@@ -21,48 +21,52 @@ import React, {
 } from "react";
 
 import { CONFIG } from "../config-global";
-import { useCredentials } from "../core/slices";
 
 // ── Types ────────────────────────────────────────────────────────────────────
+/** Live counts, broadcast by the server whenever they change. */
 export interface Telemetry {
   onlinePlayers: number;
   inQueueCount: number;
   /** People waiting (a party of 3 counts as 3). */
   playersInQueue?: number;
-  timestamp?: number;
+  /** People waiting per server, keyed "REGION-Server" ("REGION-Any" for any server). */
+  queueByServer?: Record<string, number>;
+}
+
+/** All-time numbers from the server. */
+export interface HistoryStats {
+  /** Players placed in a lobby so far. */
+  totalVisits: number;
+  /** All-time searches per server, keyed "REGION-Server". */
+  searches?: Record<string, number>;
 }
 
 export type QueueState = "idle" | "searching" | "matched";
 
 export interface Participant {
   userId: string;
+  /** Riot ID, Name#TAG. */
   username: string;
-  /** Google profile photo, from the server (also in LiveKit metadata). */
   profilePhoto?: string;
   rank: string;
+  /** People in that party. */
   currentGroupSize: number;
 }
 
-/** A lobby: up to 5 seats filled by parties of any size (4+1, 2+2+1, 1+1+1+1+1 ...). */
-export interface LobbyView {
+/** A lobby: up to 5 seats filled by parties of any size. */
+export interface Lobby {
   roomId: string;
-  region?: string;
-  /** The lobby's server; a real server name when anyone picked one. */
-  server?: string;
   participants: Participant[];
   seated?: number;
   /** Seats still open. New searchers who fit join automatically. */
   openSeats?: number;
 }
 
-export interface MatchData extends LobbyView {
+/** "match-found": your lobby plus a LiveKit token for its voice room. */
+export interface MatchData extends Lobby {
+  region?: string;
+  server?: string;
   livekit: { url?: string; token: string };
-}
-
-/** Sent when someone joins or leaves your lobby. */
-export interface LobbyUpdate extends LobbyView {
-  joined?: string[];
-  left?: string;
 }
 
 /** What each player's LiveKit token carries as participant metadata. */
@@ -81,26 +85,30 @@ export interface ChatMessage {
   self?: boolean;
 }
 
-export interface SearchRequest {
-  username: string;
-  profilePhoto?: string;
-  region: string;
-  server: string;
-  rank: string;
-  minRank: string;
-  maxRank: string;
-  currentGroupSize: number;
-}
-
 /** What travels over the LiveKit data channel. The sender name comes from the LiveKit token, not from the payload. */
 export type DataChannelPayload =
   | { type: "CHAT"; message: string; timestamp: string }
   | { type: "PARTY_CODE"; partyCode: string };
 
+/** Sent when someone joins or leaves your lobby. */
+export interface LobbyUpdate extends Lobby {
+  joined?: string[];
+  left?: string;
+}
+
+/** What the finder sends. The server picks nearby ranks from `rank`. */
+export interface SearchRequest {
+  username: string;
+  region: string;
+  /** A server in that region, or "Any". */
+  server: string;
+  rank: string;
+  currentGroupSize: number;
+}
+
 // ── Socket ───────────────────────────────────────────────────────────────────
 interface SocketContextValue {
   isConnected: boolean;
-  socketId: string | undefined;
   emit: (event: string, payload?: unknown) => void;
   /** Subscribes and returns the unsubscribe function. */
   on: <T = unknown>(event: string, handler: (data: T) => void) => () => void;
@@ -111,15 +119,7 @@ const SocketContext = createContext<SocketContextValue | null>(null);
 export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const { logout } = useCredentials();
-  // useCredentials() returns a new `logout` whenever user state changes; a ref
-  // keeps the socket from reconnecting every time that happens.
-  const logoutRef = useRef(logout);
-  logoutRef.current = logout;
   const [isConnected, setIsConnected] = useState(false);
-  const [socketId, setSocketId] = useState<string>();
-
-  // One socket for the lifetime of the provider; it only connects once we have a token.
   const [socket] = useState<Socket>(() =>
     io(`${CONFIG.serverUrl}/val5th`, {
       autoConnect: false,
@@ -128,30 +128,14 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   useEffect(() => {
-    socket.auth = { token: sessionStorage.getItem(CONFIG.googleAccessToken) };
-
-    const onConnect = () => {
-      setIsConnected(true);
-      setSocketId(socket.id);
-    };
+    const onConnect = () => setIsConnected(true);
     const onDisconnect = () => setIsConnected(false);
-    const onError = (err: Error) => {
-      // Expired or invalid JWT: drop the session so the login page shows.
-      if (err.message === "unauthorized") {
-        sessionStorage.removeItem(CONFIG.googleAccessToken);
-        logoutRef.current();
-      }
-    };
-
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
-    socket.on("connect_error", onError);
     socket.connect();
-
     return () => {
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
-      socket.off("connect_error", onError);
       socket.disconnect();
     };
   }, [socket]);
@@ -174,8 +158,8 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const value = useMemo(
-    () => ({ isConnected, socketId, emit, on }),
-    [isConnected, socketId, emit, on],
+    () => ({ isConnected, emit, on }),
+    [isConnected, emit, on],
   );
 
   return (
@@ -218,7 +202,9 @@ export function useLiveKitRoom({ onData }: Options = {}) {
   const [micDenied, setMicDenied] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   /** identity -> metadata (Google photo, rank, party size) from each LiveKit token. */
-  const [playerMeta, setPlayerMeta] = useState<Record<string, PlayerMetadata>>({});
+  const [playerMeta, setPlayerMeta] = useState<Record<string, PlayerMetadata>>(
+    {},
+  );
 
   const disconnect = useCallback(async () => {
     const room = roomRef.current;
